@@ -25,9 +25,9 @@ spec:
         - name: MINIO_ENDPOINT
           value: "http://minio.secureagent.svc.cluster.local:9000"
         - name: MINIO_ACCESS_KEY
-          value: "0XMPGK7DRM8DJTUXKC13"
+          value: "XXX"
         - name: MINIO_SECRET_KEY
-          value: "nEkpt4xo5d+6zLQu+5lWTASmBm3cO9qFmgsQrpwj"
+          value: "XXXXXX"
 
 ---
 # 2. FastAPI Agent Service
