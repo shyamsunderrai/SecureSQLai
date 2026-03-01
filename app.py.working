@@ -1,0 +1,53 @@
+from fastapi import FastAPI, Header, HTTPException
+import duckdb
+from sqlalchemy import create_engine, text
+from langchain_ollama import OllamaLLM  # <--- The correct import
+import sqlglot
+from sqlglot import exp
+
+app = FastAPI()
+
+# 1. Connect to Ollama (Make sure 'ollama serve' is running!)
+llm = OllamaLLM(model="llama3.2:3b", base_url="http://localhost:11434")
+
+# 2. Connect to your EXISTING Postgres Docker
+pg_engine = create_engine("postgresql://postgres:password123@localhost:5432/tpch")
+
+def get_allowed_context(user_id: str):
+    con = duckdb.connect('metadata_catalog.db')
+    # Get permissions
+    res = con.execute("SELECT allowed_tables FROM user_permissions WHERE user_id = ?", [user_id]).fetchone()
+    if not res: return None
+    
+    allowed = res[0]
+    # Get DDL for those tables
+    ddls = con.execute("SELECT ddl FROM schema_store WHERE table_name = ANY(?)", [allowed]).fetchall()
+    con.close()
+    return {"tables": allowed, "schema": "\n".join([d[0] for d in ddls])}
+
+@app.get("/query")
+async def ask_agent(user_query: str, x_user_id: str = Header(None)):
+    # A. Check Permissions
+    ctx = get_allowed_context(x_user_id)
+    if not ctx: raise HTTPException(status_code=403, detail="Unauthorized")
+
+    # B. Generate SQL
+    prompt = f"You are a SQL expert. Return ONLY the SQL query.\nAllowed Schema:\n{ctx['schema']}\nQuestion: {user_query}\nSQL:"
+    generated_sql = llm.invoke(prompt).replace("```sql", "").replace("```", "").strip()
+
+    # C. Validate (Security)
+    try:
+        parsed = sqlglot.parse_one(generated_sql)
+        for table in parsed.find_all(exp.Table):
+            if table.name.lower() not in [t.lower() for t in ctx['tables']]:
+                raise HTTPException(status_code=403, detail=f"Access Denied to table: {table.name}")
+    except Exception as e:
+        return {"error": "Validation Failed", "details": str(e)}
+
+    # D. Execute on Postgres
+    try:
+        with pg_engine.connect() as conn:
+            result = conn.execute(text(generated_sql))
+            return {"user": x_user_id, "sql": generated_sql, "data": [dict(row) for row in result.mappings()]}
+    except Exception as e:
+        return {"error": "Execution Failed", "details": str(e)}

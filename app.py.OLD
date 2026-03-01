@@ -1,0 +1,71 @@
+from fastapi import FastAPI, Header, HTTPException
+import duckdb
+from sqlalchemy import create_engine, text
+# ---------------------------------------------------------
+# NEW: Using the dedicated langchain-ollama package
+# ---------------------------------------------------------
+from langchain_ollama import OllamaLLM
+import sqlglot
+from sqlglot import exp
+
+app = FastAPI()
+
+# ---------------------------------------------------------
+# NEW: Class name is now 'OllamaLLM'
+# ---------------------------------------------------------
+llm = OllamaLLM(model="llama3.2:3b", base_url="http://localhost:11434")
+
+# SQLAlchemy connection to your Docker Postgres
+pg_engine = create_engine("postgresql://postgres:password123@localhost:5432/tpch")
+
+def get_allowed_context(user_id: str):
+    """
+    Connects to the local DuckDB 'Brain' to fetch the user's allowed tables
+    and their specific DDL schema.
+    """
+    con = duckdb.connect('metadata_catalog.db')
+    
+    # 1. Check if user exists and get allowed tables
+    res = con.execute("SELECT allowed_tables FROM user_permissions WHERE user_id = ?", [user_id]).fetchone()
+    if not res: 
+        con.close()
+        return None
+    
+    allowed_tables = res[0]
+    
+    # 2. Get DDL only for allowed tables
+    # usage of ANY(?) allows us to pass a Python list to SQL
+    ddls = con.execute("SELECT ddl FROM schema_store WHERE table_name = ANY(?)", [allowed_tables]).fetchall()
+    
+    con.close()
+    return {"tables": allowed_tables, "schema": "\n".join([d[0] for d in ddls])}
+
+@app.get("/query")
+async def ask_agent(user_query: str, x_user_id: str = Header(None)):
+    # 1. Auth & Context Retrieval
+    ctx = get_allowed_context(x_user_id)
+    if not ctx: 
+        raise HTTPException(status_code=403, detail="Unauthorized: User not found or no permissions.")
+
+    # 2. Prompt Engineering (Injecting ONLY allowed schema)
+    prompt = f"""You are a SQL expert. Return ONLY the SQL query. Do not add markdown or explanations.
+    
+    Allowed Schema:
+    {ctx['schema']}
+    
+    User Question: {user_query}
+    SQL:"""
+    
+    # 3. Inference
+    generated_sql = llm.invoke(prompt).strip()
+    
+    # Clean up markdown if the model adds it (common with Llama 3)
+    generated_sql = generated_sql.replace("```sql", "").replace("```", "").strip()
+
+    # 4. Security: Deterministic Validation via sqlglot
+    try:
+        parsed = sqlglot.parse_one(generated_sql)
+    except Exception as e:
+        return {"error": "Invalid SQL generated", "sql": generated_sql}
+
+    # Walk through the AST

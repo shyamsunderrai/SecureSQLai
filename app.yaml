@@ -1,0 +1,46 @@
+---
+# 1. FastAPI Agent Deployment
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: secure-agent
+  namespace: secureagent
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: secure-agent
+  template:
+    metadata:
+      labels:
+        app: secure-agent
+    spec:
+      containers:
+      - name: agent
+        image: workinc/secure-agent:1.1
+        imagePullPolicy: IfNotPresent
+        ports:
+        - containerPort: 8000
+        env:
+        - name: MINIO_ENDPOINT
+          value: "http://minio.secureagent.svc.cluster.local:9000"
+        - name: MINIO_ACCESS_KEY
+          value: "0XMPGK7DRM8DJTUXKC13"
+        - name: MINIO_SECRET_KEY
+          value: "nEkpt4xo5d+6zLQu+5lWTASmBm3cO9qFmgsQrpwj"
+
+---
+# 2. FastAPI Agent Service
+apiVersion: v1
+kind: Service
+metadata:
+  name: secure-agent-service
+  namespace: secureagent
+spec:
+  type: ClusterIP
+  selector:
+    app: secure-agent
+  ports:
+    - protocol: TCP
+      port: 8000
+      targetPort: 8000

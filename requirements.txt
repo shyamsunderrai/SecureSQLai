@@ -1,0 +1,10 @@
+duckdb
+sqlalchemy
+psycopg2-binary
+fastapi
+uvicorn
+langchain
+langchain-community
+langchain-ollama
+boto3
+sqlglot

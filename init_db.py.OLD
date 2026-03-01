@@ -1,0 +1,51 @@
+import duckdb
+
+def init_catalog():
+    # Connect to the persistent catalog file
+    con = duckdb.connect('metadata_catalog.db')
+    
+    # 1. CLEANUP: Drop old tables to ensure we recreate them with Primary Keys
+    con.execute("DROP TABLE IF EXISTS schema_store")
+    con.execute("DROP TABLE IF EXISTS user_permissions")
+    
+    # 2. Create Tables with EXPLICIT PRIMARY KEYS
+    con.execute("""
+        CREATE TABLE schema_store (
+            table_name TEXT PRIMARY KEY, 
+            ddl TEXT
+        )
+    """)
+    
+    con.execute("""
+        CREATE TABLE user_permissions (
+            user_id TEXT PRIMARY KEY, 
+            allowed_tables TEXT[]
+        )
+    """)
+    
+    # 3. Insert Table Metadata
+    tables = [
+        ('orders', 'CREATE TABLE orders (o_orderkey INT, o_custkey INT, o_totalprice DECIMAL, o_orderdate DATE)'),
+        ('lineitem', 'CREATE TABLE lineitem (l_orderkey INT, l_partkey INT, l_quantity DECIMAL, l_extendedprice DECIMAL, l_tax DECIMAL)')
+    ]
+    
+    print("Inserting schema data...")
+    for name, ddl in tables:
+        # Now that we have a Primary Key, INSERT OR REPLACE works as expected
+        con.execute("INSERT OR REPLACE INTO schema_store VALUES (?, ?)", [name, ddl])
+    
+    # 4. Insert User Permissions
+    print("Inserting user permissions...")
+    con.execute("INSERT OR REPLACE INTO user_permissions VALUES ('analyst_joe', ['orders'])")
+    con.execute("INSERT OR REPLACE INTO user_permissions VALUES ('admin_bob', ['orders', 'lineitem'])")
+    
+    # Verification
+    print("\n--- Verification ---")
+    print("Tables in Schema Store:", con.execute("SELECT table_name FROM schema_store").fetchall())
+    print("Users in Permissions:", con.execute("SELECT user_id FROM user_permissions").fetchall())
+    
+    con.close()
+    print("\n✅ DuckDB catalog initialized successfully!")
+
+if __name__ == "__main__":
+    init_catalog()
